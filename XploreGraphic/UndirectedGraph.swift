@@ -864,6 +864,7 @@ struct IslandStat: Identifiable {
 typealias NumCmpr = Comparable & Numeric
 /// Square symmetric matrix.  The upper triangle is stored.
 class SymSqMatrix<T : NumCmpr> {
+   /// Number of rows/columns of square matrix
    let rc: Int
    var matrix : [T]
    enum OperationError: Error {
@@ -916,7 +917,7 @@ class SymSqMatrix<T : NumCmpr> {
       guard self.rc == addend.rc else {
          throw OperationError.DimensionMismatch
       }
-      for pos in 0..<self.rc {
+      for pos in 0..<self.matrix.count {
          self.matrix[pos] += addend.matrix[pos]
       }
    }
@@ -926,7 +927,7 @@ class SymSqMatrix<T : NumCmpr> {
       guard self.rc == subtrahend.rc else {
          throw OperationError.DimensionMismatch
       }
-      for pos in 0..<self.rc {
+      for pos in 0..<self.matrix.count {
          self.matrix[pos] -= subtrahend.matrix[pos]
       }
    }
