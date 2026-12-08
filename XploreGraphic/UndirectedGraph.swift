@@ -15,6 +15,20 @@ class UndirectedGraph {
       case ItemsetJaccard
       case TagsetJaccard
    }
+   enum ProcessingMethod {
+      case MainActorOnly      // Everything on the MainActor
+      case SingleTask         // Use a single task to offload from MainActor
+      case MultipleTask       // Use TaskGroup with a Task for each set of connected nodes
+      case SingleTensor       // Use MLTensor with ANE or GPU if available
+      case MultipleTensor     // Use TaskGroup with a Task and MLTensor per group of connected nodes
+   }
+   
+   // Processing management information
+   var networkResolveTask: Task<DistanceMeasures, Never>?
+   var isRunning = false
+   var manager = ProgressManager(totalCount: 0)
+   var progressReporter : ProgressReporter { manager.reporter}
+   
    // Base information
    /// Number of nodes in this graph
    let nodes: Int
@@ -23,7 +37,7 @@ class UndirectedGraph {
    let adjust: Int
    
    /// The number of times the pair of nodes appear in a list of co-occuring nodes.  The diagonal is zero
-   internal var pairOccurs : SymSqMatrix<Int16>
+   internal var pairOccurs : SymMatrix<Int16>
    
    /// Number of co-occurrence lists in which each node participates
    internal var numLists4Node : Array<Int>
@@ -42,6 +56,9 @@ class UndirectedGraph {
    
    /// Sets of connected sub-graphs from node co-occurrence lists added.  Node identifiers are adjusted.
    private var connected: Set<Set<Int>>
+   
+   /// The maximum bound for the path length
+   private var pathBound: [Set<Int> : Int] = [:]
    
    // Adjacency information based upon tag occurence from each item
    /// The number of paths added containing this node
@@ -203,12 +220,14 @@ class UndirectedGraph {
    func convert2RC(_ nodeID: Int) -> Int {
       return nodeID + self.adjust
    }
+   
    /// Convert a row/column into an original node identifier, such as a tag nominal
    /// - Parameter rc: the row/column value for an adjacency matrix
    /// - Returns: an identifier nominal
    func convert2ID(_ rc: Int) -> Int {
       return rc - self.adjust
    }
+   
    /// A null conversion that can be used to effectuate a no-op
    /// - Parameter id: the node identifier
    /// - Returns: the node identifier as provided
@@ -287,6 +306,7 @@ class UndirectedGraph {
       }
       return rslt
    }
+   
    /// The list of isolated sets of connected nodes using the distance matrix instead of the adjancy matrix.
    /// - Parameter adjustNodeIdent: Default to returning the list of original node identifiers instead
    ///  of the list of adjusted node identifiers that map to row/column identifiers in an adjacey matrix
@@ -373,18 +393,19 @@ class UndirectedGraph {
       }
       return rslt
    }
+   
    /// A histogram of the distance metric values.  In addition to the range and count for each bin, the
    /// returned structure also includes the median, mean, and standard deviation.
    /// - Parameters:
    ///   - type: the distance metric to use
    ///   - bins: te number of bins
    /// - Returns: an array for the histogram
-   func histogram(type: DistanceType, bins: Int) -> Array<StatsEntry> {
+   func histogram(typ: DistanceType, bins: Int) -> Array<StatsEntry> {
       let initialEntry = StatsEntry()
       var rslt = Array<StatsEntry>(repeatElement(initialEntry, count: bins))
       var tempM : Double = 0.0
       var tempS : Double = 0.0
-      let baseStats = distanceStats(typ: type)
+      let baseStats = distanceStats(typ: typ)
       let interval = (baseStats.highBound==baseStats.lowBound)
                      ? 1.0 / Float(bins)
                      : (baseStats.highBound-baseStats.lowBound) / Float(bins)
@@ -397,7 +418,7 @@ class UndirectedGraph {
          rslt[i-1].highBound = nextBound
          rslt[i].id = rslt[i-1].id + 1
       }
-      let mat = distanceMatrix(typ: type)
+      let mat = distanceMatrix(typ: typ)
       guard self.nodes > 0 && interval > 0.0 else {return rslt}
       // walk through entries and calculate mean and variance sum
       for n1 in 0..<self.nodes-1 {
@@ -426,6 +447,7 @@ class UndirectedGraph {
       }
       return rslt
    }
+   
    /// The distance between 2 nodes in the specified metric.
    /// the greatest finite magnitude is returned
    /// - Parameters:
@@ -438,28 +460,33 @@ class UndirectedGraph {
       let f = distMatrix[convert2RC(node1), convert2RC(node2)]
       return (f > 0.0) ? f : Float.greatestFiniteMagnitude
    }
+   
    /// A matrix of the node to node distances
    /// - Parameter typ: the distance metric to be used
    /// - Returns: a matrix of the distances.  The diagonal entries are zero.  The row and column numbers are zero based
-   private func distanceMatrix(typ: DistanceType) -> SymSqMatrix<Float> {
+   private func distanceMatrix(typ: DistanceType) -> SymMatrix<Float> {
       if updated {
-         calcDistances()
+         resolveNetwork()
       }
       switch typ {
          case .ItemsetJaccard:
-            return _itemSetDistance
+            return _itemsetDistance
          case .TagsetJaccard:
-            return _tagSetDistance
+            return _tagsetDistance
          case .PathLength:
             return _pathDistance
       }
    }
+   
+   /// The number of tags that are in common for each pair of nodes,
+   /// - Returns: A dictionary with the pair of nodes as the key and the count as the key
    func numCommonTags() -> [NodePair:Int] {
       if updated {
-         calcDistances()
+         resolveNetwork()
       }
       return self._numTagsCommon
    }
+   
    /// Summary distnce statistics.  Stats include minimum, maximum, mean, and standard deviation
    /// - Parameters
    ///   - typ: the distance type, PathLength, ItemsetJaccard, or TagsetJaccard
@@ -467,28 +494,29 @@ class UndirectedGraph {
    /// - Returns: The descriptive stats
    func distanceStats(typ: DistanceType, forceCalc: Bool = false) -> StatsEntry {
       if updated || forceCalc {
-         calcDistances()
+         resolveNetwork()
       }
       switch typ {
          case .ItemsetJaccard:
-            return self._itemSetStats
+            return self._itemsetStats
          case .TagsetJaccard:
-            return self._tagSetStats
+            return self._tagsetStats
          case .PathLength:
             return self._pathStats
       }
    }
+   
    // Data derived by the calcDistance() function
    /// The path distance using the Jaccard distance based upon the underlying itemsets for tags that co-occur
-   private var _itemSetDistance : SymSqMatrix<Float>
+   private var _itemsetDistance : SymMatrix<Float>
    /// Descriptive statistics of the Itemset Distances
-   private var _itemSetStats: StatsEntry
+   private var _itemsetStats: StatsEntry
    /// The path distance using a Jaccard distance based upon the two tag sets in the undderlyiing data of the nodes
-   private var _tagSetDistance : SymSqMatrix<Float>
+   private var _tagsetDistance : SymMatrix<Float>
    /// Descriptive statistics of the Tag set distances
-   private var _tagSetStats : StatsEntry
+   private var _tagsetStats : StatsEntry
    /// The path length between each pair of nodes
-   private var _pathDistance : SymSqMatrix<Float>
+   private var _pathDistance : SymMatrix<Float>
    /// Descriptive statistics of the path distances
    private var _pathStats : StatsEntry
    /// The number of tags that this pair of nodes has in common.  Note that a tag is a node and the
@@ -502,16 +530,25 @@ class UndirectedGraph {
    init(nodes: Int, adjustment: Int = 0) {
       self.nodes = nodes
       self.adjust = adjustment
-      self.pairOccurs = SymSqMatrix<Int16>(rows: nodes)
+      self.pairOccurs = SymMatrix<Int16>(rows: nodes)
       self.numLists4Node = Array<Int>(repeating: 0, count: nodes)
-      self._itemSetDistance = SymSqMatrix<Float>(rows: nodes)
-      self._tagSetDistance = SymSqMatrix<Float>(rows: nodes)
-      self._pathDistance = SymSqMatrix<Float>(rows:nodes)
+      self._itemsetDistance = SymMatrix<Float>(rows: nodes)
+      self._tagsetDistance = SymMatrix<Float>(rows: nodes)
+      self._pathDistance = SymMatrix<Float>(rows:nodes)
       self._pathStats = StatsEntry()
-      self._tagSetStats = StatsEntry()
-      self._itemSetStats = StatsEntry()
+      self._tagsetStats = StatsEntry()
+      self._itemsetStats = StatsEntry()
       self._numTagsCommon = Dictionary<NodePair,Int>(minimumCapacity: nodes*2)
       self.connected = Set<Set<Int>>(minimumCapacity: nodes)
+      self.pathBound = Dictionary<Set<Int>, Int>(minimumCapacity: nodes)
+   }
+   
+   /// Add a collection of paths to the graph.
+   /// - Parameter lists: An array of lists of node identifiers that co-occur
+   func addBatch(lists: Array<Set<Int>>) {
+      for list in lists {
+         self.add(list: list)
+      }
    }
    
    /// Add a path instancce to the graph.  A path instance is a set of nodes that co-occurred
@@ -523,6 +560,7 @@ class UndirectedGraph {
       for nodeId in list.sorted() {
          nodeArray.append(nodeId + adjust)
       }
+      var haveFirstUse = false
       for row in nodeArray {
          for column in nodeArray {
             if row > column {    //Q. position in lower triangle
@@ -530,6 +568,9 @@ class UndirectedGraph {
             }
             if row == column {   //Q. position on the diagonal
                self.numLists4Node[row] += 1 //A. Yes, Count only as a participant
+               if self.numLists4Node[row] == 1 {//Q. first time we have seen this ID
+                  haveFirstUse = true           //A. Yes, note for path max heuristic
+               }
                continue
             }
             self.pairOccurs[row,column] += 1  // on the upper triangle, count the pair
@@ -546,31 +587,113 @@ class UndirectedGraph {
       var alreadyInSets = false
       for grp in connected {
          if grp.isSuperset(of: adjList) {    // Q. Do we already have all of these nodes
-            alreadyInSets = true             // A. Yes, break out
+            alreadyInSets = true             // A. Yes, break out with no change to bound
             break
          }
          if !grp.isDisjoint(with: adjList) { // Q. Do we already have some of these nodes
             matches.insert(grp)              // A. Yes, keep track
          }
       }
-      if !matches.isEmpty {
-         for match in matches {
+      var bound = 1
+      if !matches.isEmpty {                  // Q. Any input nodes already in a connection list
+         for match in matches {              // A. Yes, at least 1.  Mrege lists and update bound
+            bound = max(bound, (pathBound[match] ?? 0))
             adjList.formUnion(match)
             connected.remove(match)
          }
+         bound += (matches.count > 1 ? 1 : 0)  // increase bound on a merge of existing entries
       }
       if !alreadyInSets {
          connected.insert(adjList)
+         pathBound[adjList] = bound + (haveFirstUse ? 1 : 0)
       }
       self.updated = true
    }
    
-
+   /// Resolve the network by determining the connected nodes and the distances between
+   /// each pair of connected nodes.  Also calculates summary path length statistics.
+   fileprivate func resolveNetwork() -> Void {
+      calcDistances()
+      calcDistanceStats()
+      self.updated = false
+   }
+   
+   /// Calculate network distance stats for graph.
+   fileprivate func calcDistanceStats() -> Void {
+      // Running mean and variance algorithm from Welford
+      // in Knuth Art of Computer Programming Volume 2 page 232
+      self._itemsetStats.highBound = 0.0
+      self._itemsetStats.lowBound = Float.greatestFiniteMagnitude
+      self._tagsetStats.highBound = 0.0
+      self._tagsetStats.lowBound = Float.greatestFiniteMagnitude
+      self._pathStats.highBound = 0.0
+      self._pathStats.lowBound = Float.greatestFiniteMagnitude
+      var count: Int = 0
+      var itemSetM : Double = 0.0
+      var tagSetM: Double = 0.0
+      var pathM: Double = 0.0
+      var itemSetS: Double = 0.0
+      var tagSetS: Double = 0.0
+      var pathS: Double = 0.0
+      var tempM: Double = 0.0
+      var tempS: Double = 0.0
+      for n1 in 0..<self.nodes-1 {
+         if self.numLists4Node[n1] == 0 { //Q. Was node in the data?
+            continue                      //A. No, skip
+         }
+         for n2 in n1+1..<self.nodes {
+            if self.numLists4Node[n2] == 0 { //Q. Was node in the data?
+               continue                      //A. No, skip
+            }
+            count += 1
+            if self._itemsetDistance[n1,n2] < self._itemsetStats.lowBound {
+               self._itemsetStats.lowBound = self._itemsetDistance[n1,n2]
+            }
+            if self._itemsetDistance[n1,n2] > self._itemsetStats.highBound {
+               self._itemsetStats.highBound = self._itemsetDistance[n1,n2]
+            }
+            tempM = itemSetM + ((Double(self._itemsetDistance[n1,n2]) - itemSetM)/Double(count))
+            tempS = itemSetS + ((Double(self._itemsetDistance[n1,n2]) - itemSetM)*(Double(self._itemsetDistance[n1,n2])-tempM))
+            itemSetM = tempM
+            itemSetS = tempS
+            self._itemsetStats.count = count
+            if self._tagsetDistance[n1,n2] < self._tagsetStats.lowBound {
+               self._tagsetStats.lowBound = self._tagsetDistance[n1,n2]
+            }
+            if self._tagsetDistance[n1,n2] > self._tagsetStats.highBound {
+               self._tagsetStats.highBound = self._tagsetDistance[n1,n2]
+            }
+            tempM = tagSetM + ((Double(self._tagsetDistance[n1,n2]) - tagSetM)/Double(count))
+            tempS = tagSetS + ((Double(self._tagsetDistance[n1,n2]) - tagSetM)*(Double(self._tagsetDistance[n1,n2])-tempM))
+            tagSetM = tempM
+            tagSetS = tempS
+            self._tagsetStats.count = count
+            if self._pathDistance[n1,n2] < self._pathStats.lowBound {
+               self._pathStats.lowBound = self._pathDistance[n1,n2]
+            }
+            if self._pathDistance[n1,n2] > self._pathStats.highBound {
+               self._pathStats.highBound = self._pathDistance[n1,n2]
+            }
+            tempM = pathM + ((Double(self._pathDistance[n1,n2]) - pathM)/Double(count))
+            tempS = pathS + ((Double(self._pathDistance[n1,n2]) - pathM)*(Double(self._pathDistance[n1,n2])-tempM))
+            pathM = tempM
+            pathS = tempS
+            self._pathStats.count = count
+         }
+      }
+      self._itemsetStats.mean = itemSetM
+      self._itemsetStats.std = (count==0) ? 0.0 : sqrt(itemSetS/Double(count))
+      self._tagsetStats.mean = tagSetM
+      self._tagsetStats.std = (count==0) ? 0.0  : sqrt(tagSetS/Double(count))
+      self._pathStats.mean = pathM
+      self._pathStats.std = (count==0) ? 0.0  : sqrt(pathS/Double(count))
+   }
+   
    /// Calculate the distance matrices and summary stats for all nodes.
    /// A zero distance means that there is no path connecting the pair of nodes
-   private func calcDistances() -> Void {
-      self._itemSetDistance.clear()
-      self._tagSetDistance.clear()
+   fileprivate func calcDistances() -> Void {
+      self._itemsetDistance.clear()
+      self._tagsetDistance.clear()
       self._pathDistance.clear()
       self._numTagsCommon.removeAll(keepingCapacity: true)
       //Determine the Jaccard distance for the nodes that co-occur in the
@@ -587,10 +710,10 @@ class UndirectedGraph {
                   continue                      //A. No, can't calculate distance
                }                                //     from underlyiing data
                let unionCardinality = self.numLists4Node[n1]
-               + self.numLists4Node[n2]
-               - Int(self.pairOccurs[n1,n2])
+                                    + self.numLists4Node[n2]
+                                    - Int(self.pairOccurs[n1,n2])
                let similarity = Float(self.pairOccurs[n1,n2]) / Float(unionCardinality)
-               self._itemSetDistance[n1,n2] = max(1.0 - similarity, Float.leastNonzeroMagnitude)
+               self._itemsetDistance[n1,n2] = max(1.0 - similarity, Float.leastNonzeroMagnitude)
                self._pathDistance[n1,n2] = 1
                // Determine Jaccard distance using the tag sets
                var both = 0      // both present, the cardinality of the intersection of the sets
@@ -612,7 +735,7 @@ class UndirectedGraph {
                      either += 1                                  // A. yes
                   }
                }
-               self._tagSetDistance[n1,n2] = max(1.0 - Float(both)/Float(either), Float.leastNonzeroMagnitude)
+               self._tagsetDistance[n1,n2] = max(1.0 - Float(both)/Float(either), Float.leastNonzeroMagnitude)
                self._numTagsCommon[NodePair(n1,n2)] = both
             }
          }
@@ -653,8 +776,8 @@ class UndirectedGraph {
                         //n1 & n2 do not share any tags or underlying items
                         //so not clear that approach preserves the triangle inequality
                         //required for a distance metric
-                        itemsets[column] = self._itemSetDistance[n1,column] + self._itemSetDistance[n2,column]
-                        tagsets[column] = self._tagSetDistance[n1,column] + self._tagSetDistance[n2,column]
+                        itemsets[column] = self._itemsetDistance[n1,column] + self._itemsetDistance[n2,column]
+                        tagsets[column] = self._tagsetDistance[n1,column] + self._tagsetDistance[n2,column]
                         haveConnection = true
                      }
                   }
@@ -682,82 +805,14 @@ class UndirectedGraph {
                   }
                   // extend with the minimum length
                   self._pathDistance[n1,n2] = minPathLength
-                  self._itemSetDistance[n1,n2] = minItemsetLen
-                  self._tagSetDistance[n1,n2] = minTagsetLen
+                  self._itemsetDistance[n1,n2] = minItemsetLen
+                  self._tagsetDistance[n1,n2] = minTagsetLen
                   changed = true
                   changes[listNdx] = true
                }
             }
          }
       }
-      // calculate stats for networks.  Running mean and variance from Welford
-      // in Knuth Art of Computer Programming Volume 2 page 232
-      self._itemSetStats.highBound = 0.0
-      self._itemSetStats.lowBound = Float.greatestFiniteMagnitude
-      self._tagSetStats.highBound = 0.0
-      self._tagSetStats.lowBound = Float.greatestFiniteMagnitude
-      self._pathStats.highBound = 0.0
-      self._pathStats.lowBound = Float.greatestFiniteMagnitude
-      var count: Int = 0
-      var itemSetM : Double = 0.0
-      var tagSetM: Double = 0.0
-      var pathM: Double = 0.0
-      var itemSetS: Double = 0.0
-      var tagSetS: Double = 0.0
-      var pathS: Double = 0.0
-      var tempM: Double = 0.0
-      var tempS: Double = 0.0
-      for n1 in 0..<self.nodes-1 {
-         if self.numLists4Node[n1] == 0 { //Q. Was node in the data?
-            continue                      //A. No, skip
-         }
-         for n2 in n1+1..<self.nodes {
-            if self.numLists4Node[n2] == 0 { //Q. Was node in the data?
-               continue                      //A. No, skip
-            }
-            count += 1
-            if self._itemSetDistance[n1,n2] < self._itemSetStats.lowBound {
-               self._itemSetStats.lowBound = self._itemSetDistance[n1,n2]
-            }
-            if self._itemSetDistance[n1,n2] > self._itemSetStats.highBound {
-               self._itemSetStats.highBound = self._itemSetDistance[n1,n2]
-            }
-            tempM = itemSetM + ((Double(self._itemSetDistance[n1,n2]) - itemSetM)/Double(count))
-            tempS = itemSetS + ((Double(self._itemSetDistance[n1,n2]) - itemSetM)*(Double(self._itemSetDistance[n1,n2])-tempM))
-            itemSetM = tempM
-            itemSetS = tempS
-            self._itemSetStats.count = count
-            if self._tagSetDistance[n1,n2] < self._tagSetStats.lowBound {
-               self._tagSetStats.lowBound = self._tagSetDistance[n1,n2]
-            }
-            if self._tagSetDistance[n1,n2] > self._tagSetStats.highBound {
-               self._tagSetStats.highBound = self._tagSetDistance[n1,n2]
-            }
-            tempM = tagSetM + ((Double(self._tagSetDistance[n1,n2]) - tagSetM)/Double(count))
-            tempS = tagSetS + ((Double(self._tagSetDistance[n1,n2]) - tagSetM)*(Double(self._tagSetDistance[n1,n2])-tempM))
-            tagSetM = tempM
-            tagSetS = tempS
-            self._tagSetStats.count = count
-            if self._pathDistance[n1,n2] < self._pathStats.lowBound {
-               self._pathStats.lowBound = self._pathDistance[n1,n2]
-            }
-            if self._pathDistance[n1,n2] > self._pathStats.highBound {
-               self._pathStats.highBound = self._pathDistance[n1,n2]
-            }
-            tempM = pathM + ((Double(self._pathDistance[n1,n2]) - pathM)/Double(count))
-            tempS = pathS + ((Double(self._pathDistance[n1,n2]) - pathM)*(Double(self._pathDistance[n1,n2])-tempM))
-            pathM = tempM
-            pathS = tempS
-            self._pathStats.count = count
-         }
-      }
-      self.updated = false
-      self._itemSetStats.mean = itemSetM
-      self._itemSetStats.std = (count==0) ? 0.0 : sqrt(itemSetS/Double(count))
-      self._tagSetStats.mean = tagSetM
-      self._tagSetStats.std = (count==0) ? 0.0  : sqrt(tagSetS/Double(count))
-      self._pathStats.mean = pathM
-      self._pathStats.std = (count==0) ? 0.0  : sqrt(pathS/Double(count))
    }
    
    /// Verify that each entry in the distance matrix is the minimum and report any exceptions
@@ -787,7 +842,9 @@ class UndirectedGraph {
                }
             }
             if mat[n1,n2] != minDistance  && foundMin {
-               let entry = DistanceErrorEntry(id: NodePair(n1,n2), n1: n1, n2: n2, recordedDistance: mat[n1,n2], minimumDistance: minDistance)
+               let entry = DistanceErrorEntry(id: NodePair(n1,n2), n1: n1,
+                                              n2: n2, recordedDistance: mat[n1,n2],
+                                              minimumDistance: minDistance)
                rslt.append(entry)
             }
          }
@@ -797,7 +854,7 @@ class UndirectedGraph {
 }
 
 /// Distance matrix errors
-struct DistanceErrorEntry: Identifiable {
+nonisolated struct DistanceErrorEntry: Identifiable, Sendable {
    var id: NodePair
    var n1: Int
    var n2: Int
@@ -806,7 +863,7 @@ struct DistanceErrorEntry: Identifiable {
 }
 
 /// Descriptive information for a collection or a slice of a collection of values
-struct StatsEntry: Identifiable {
+nonisolated struct StatsEntry: Identifiable, Sendable {
    var id : Int
    var lowBound : Float
    var highBound: Float
@@ -832,7 +889,7 @@ struct StatsEntry: Identifiable {
 }
 
 /// Descriptive information concerning the connections for a node.  Note that nodes with zero occurrences are not counted
-struct NodeConnectStat: Identifiable {
+nonisolated struct NodeConnectStat: Identifiable, Sendable {
    var id: Int             // original node identifier
    var numNoConnect: Int   // Not reachable, but present
    var numAdjacent: Int    // directly connected in the underlying data
@@ -847,7 +904,7 @@ struct NodeConnectStat: Identifiable {
 }
 
 /// Description of an isolated region
-struct IslandStat: Identifiable {
+nonisolated struct IslandStat: Identifiable, Sendable {
    var id: Int             // lowest node id (original or R/C as requected)
    var nodes: Set<Int>     // list of nodes (original or R/C as requested)
    var numWithMany: Int    // number of nodes with more than 4 adjacent nodes
@@ -861,9 +918,9 @@ struct IslandStat: Identifiable {
    var avgAdjacent: Float  // average number of adjacent nodes
 }
 
-typealias NumCmpr = Comparable & Numeric
+typealias NumCmpr = Comparable & Numeric & Sendable
 /// Square symmetric matrix.  The upper triangle is stored.
-class SymSqMatrix<T : NumCmpr> {
+nonisolated struct SymMatrix<T : NumCmpr>: Sendable {
    /// Number of rows/columns of square matrix
    let rc: Int
    var matrix : [T]
@@ -898,7 +955,7 @@ class SymSqMatrix<T : NumCmpr> {
       return (r*rc)-((r*(r-1))/2) + c - r
    }
    /// Clear the matrix to zero
-   func clear() {
+   mutating func clear() {
       for i in 0..<matrix.count {
          matrix[i] = T.zero
       }
@@ -913,7 +970,7 @@ class SymSqMatrix<T : NumCmpr> {
    }
    /// Add the parameter into this matrix.  Dimensions must match
    /// - Parameter addend: the matrix to be added into this matrix
-   func plus(_ addend: SymSqMatrix<T>) throws {
+   mutating func plus(_ addend: SymMatrix<T>) throws {
       guard self.rc == addend.rc else {
          throw OperationError.DimensionMismatch
       }
@@ -923,7 +980,7 @@ class SymSqMatrix<T : NumCmpr> {
    }
    /// Subtract the parameter matrix from this matrix
    /// - Parameter subtrahend: the matrix subtracted from this matrix
-   func minus(_ subtrahend: SymSqMatrix<T>) throws {
+   mutating func minus(_ subtrahend: SymMatrix<T>) throws {
       guard self.rc == subtrahend.rc else {
          throw OperationError.DimensionMismatch
       }
@@ -933,8 +990,15 @@ class SymSqMatrix<T : NumCmpr> {
    }
 }
 
+/// The set of distance measures of interest
+nonisolated struct DistanceMeasures : Sendable {
+   var pathDistance: SymMatrix<Float>
+   var itemsetDistance: SymMatrix<Float>
+   var tagsetDistance: SymMatrix<Float>
+}
+
 /// A pair of differing nodes in a cononalcal form suitable as a key
-struct NodePair : Hashable, Comparable {
+nonisolated struct NodePair : Hashable, Comparable, Sendable {
    let n1 : Int
    let n2 : Int
    init(_ node1: Int, _ node2: Int) {

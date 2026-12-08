@@ -11,7 +11,7 @@ import Foundation
 
 struct GraphNetworkView: View {
    @Environment(\.dismiss) private var dismiss
-   @Environment(\.menuBridge) private var menuBridge: MenuBridge
+   @Environment(MenuBridge.self) private var menuBridge: MenuBridge
    @Binding var network: TagNetwork
    @State private var islands: [IslandEntry] = Array<IslandEntry>()
    @State private var regions: [RegionEntry] = Array<RegionEntry>()
@@ -166,6 +166,7 @@ struct GraphNetworkView: View {
                                                                 regions: $regions,
                                                                 nodes: $nodes,
                                                                 edges: $edges))
+             .accessibilityIdentifier("GraphNetworkDetailView")
           }
        }.onAppear(perform: {network.cacheResults()
           islands = network.islands()
@@ -258,5 +259,6 @@ var network4Preview = makeTagNetwork4Preview()
 var boundNetwork = Binding.constant(network4Preview)
 
 #Preview {
-   GraphNetworkView(network: boundNetwork)
+   let menuBridge = MenuBridge()
+   GraphNetworkView(network: boundNetwork).environment(menuBridge)
 }

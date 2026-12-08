@@ -134,7 +134,8 @@ struct ContentView: View {
             }
             Spacer()
             HStack {
-               
+               // Calculate button and progress reporting.
+               // Add disable for Navigation Links to GraphData and GraphNetwork views
             }
             HStack {
                NavigationLink("List of tags") {
@@ -228,13 +229,12 @@ struct ContentView: View {
    }
 }
 
-var parms = DataParameters()
-var previewParms = Binding(
-   get: {return parms},
-   set: { value in parms = value}  )
+//Preview Support
+let parms4Preview = DataParameters()
+let boundParms = Binding.constant(parms4Preview)
 
 #Preview {
-   ContentView(genParms: previewParms)
+   ContentView(genParms: boundParms)
 }
 
 

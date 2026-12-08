@@ -126,7 +126,7 @@ struct GraphDataView: View {
    
    func prepState() -> Void {
       stats = graph.distanceStats(typ: distanceType)
-      histogram = graph.histogram(type: distanceType, bins: bins)
+      histogram = graph.histogram(typ: distanceType, bins: bins)
       var temp = nTiles.count-1
       for i in 0..<nTiles.count {
          if bins <= nTiles[i] {
@@ -139,7 +139,7 @@ struct GraphDataView: View {
       connections = graph.connectStatsFromDistanceMatrix()
    }
    func newDistanceType() -> Void {
-      histogram  = graph.histogram(type: distanceType, bins: bins)
+      histogram  = graph.histogram(typ: distanceType, bins: bins)
       stats = graph.distanceStats(typ: distanceType)
    }
 }

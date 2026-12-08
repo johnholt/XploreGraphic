@@ -12,7 +12,7 @@ import Foundation
 import XploreGraphic
 
 
-final class TagNetworkTests: XCTestCase {
+final nonisolated class TagNetworkTests: XCTestCase {
    let stdItemFreqs: [Float] = [0.0, 0.2, 0.4, 0.2, 0.1, 0.1]     // by cardinality of the assigned set of tags
    let stdAvgFreq: Float = 0.2
    let stdMaxFreq: Float = 0.3
@@ -25,44 +25,46 @@ final class TagNetworkTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
-    func testTinyNetwork() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
-       let numItems = 10
-       let numTags = 15
-       let parm = DataParameters(numItems: numItems, numTags: numTags, forceUnusedTags: false, pctItemTable: stdItemFreqs, avgTagFreq: stdAvgFreq, maxTagFreq: stdMaxFreq)
-       let data = GeneratedCollection(parameters: parm)
-       let graph = UndirectedGraph(nodes: data.numTags, adjustment: -1)
-       for item in data.items {
-          graph.add(list: item.tagIdList)
-       }
-       var network = TagNetwork(graph, tags: data.tags)
-       var islands = network.islands()
-       var regions = network.regions()
-       XCTAssertEqual(islands.count, 3, "Number of islands, pre cache")
-       XCTAssertEqual(islands[0].nodes.count, 9, "Number of nodes in island 1, pre-cache")
-       XCTAssertEqual(islands[0].nodes, [7,4,1,6,2,8,5,9,3], "Island 1 nodes, pre-cache")
-       XCTAssertEqual(regions[0].interior.count, 9, "Number of interior nodes, pre-cache")
-       network.cacheResults()
-       islands = network.islands()
-       regions = network.regions()
-       XCTAssertEqual(islands.count, 3, "Number of islands")
-       XCTAssertEqual(islands[0].nodes.count, 9, "Number of nodes in island 1")
-       XCTAssertEqual(islands[0].nodes, [7,4,1,6,2,8,5,9,3], "Island 1 nodes")
-       XCTAssertEqual(regions[0].interior.count, 9, "Number of interior nodes")
-       XCTAssertEqual(regions[0].interior, [7,4,1,6,2,8,5,9,3], "Interior nodes")
-       let nodes = network.nodes().sorted(by: {lhs, rhs in lhs.id < rhs.id})
-       XCTAssertEqual(nodes[4].id, 5, "Node 5 number")
-       XCTAssertEqual(nodes[4].inLinks, [4,1,3,6,2], "Node 5 in region links")
-       let edges = network.edges().sorted(by: {lhs, rhs in lhs.id < rhs.id})
-       XCTAssertEqual(edges[3].id, NodePair(1,5), "Edge 1-5 id")
-       XCTAssertEqual(edges[3].n1Region, 1, "Edge 1-5 node 1 Region")
-       XCTAssertEqual(edges[3].n2Region, 1, "Edge 1-5 node 2 Region")
-    }
+   @MainActor
+   func testTinyNetwork() throws {
+      // This is an example of a functional test case.
+      // Use XCTAssert and related functions to verify your tests produce the correct results.
+      // Any test you write for XCTest can be annotated as throws and async.
+      // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
+      // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
+      let numItems = 10
+      let numTags = 15
+      let parm = DataParameters(numItems: numItems, numTags: numTags, forceUnusedTags: false, pctItemTable: stdItemFreqs, avgTagFreq: stdAvgFreq, maxTagFreq: stdMaxFreq)
+      let data = GeneratedCollection(parameters: parm)
+      let graph = UndirectedGraph(nodes: data.numTags, adjustment: -1)
+      for item in data.items {
+         graph.add(list: item.tagIdList)
+      }
+      var network = TagNetwork(graph, tags: data.tags)
+      var islands = network.islands()
+      var regions = network.regions()
+      XCTAssertEqual(islands.count, 3, "Number of islands, pre cache")
+      XCTAssertEqual(islands[0].nodes.count, 9, "Number of nodes in island 1, pre-cache")
+      XCTAssertEqual(islands[0].nodes, [7,4,1,6,2,8,5,9,3], "Island 1 nodes, pre-cache")
+      XCTAssertEqual(regions[0].interior.count, 9, "Number of interior nodes, pre-cache")
+      network.cacheResults()
+      islands = network.islands()
+      regions = network.regions()
+      XCTAssertEqual(islands.count, 3, "Number of islands")
+      XCTAssertEqual(islands[0].nodes.count, 9, "Number of nodes in island 1")
+      XCTAssertEqual(islands[0].nodes, [7,4,1,6,2,8,5,9,3], "Island 1 nodes")
+      XCTAssertEqual(regions[0].interior.count, 9, "Number of interior nodes")
+      XCTAssertEqual(regions[0].interior, [7,4,1,6,2,8,5,9,3], "Interior nodes")
+      let nodes = network.nodes().sorted(by: {lhs, rhs in lhs.id < rhs.id})
+      XCTAssertEqual(nodes[4].id, 5, "Node 5 number")
+      XCTAssertEqual(nodes[4].inLinks, [4,1,3,6,2], "Node 5 in region links")
+      let edges = network.edges().sorted(by: {lhs, rhs in lhs.id < rhs.id})
+      XCTAssertEqual(edges[3].id, NodePair(1,5), "Edge 1-5 id")
+      XCTAssertEqual(edges[3].n1Region, 1, "Edge 1-5 node 1 Region")
+      XCTAssertEqual(edges[3].n2Region, 1, "Edge 1-5 node 2 Region")
+   }
    
+   @MainActor
    func testSingleIsland() throws {
       let numItems = 80
       let numTags = 50
@@ -100,6 +102,7 @@ final class TagNetworkTests: XCTestCase {
       XCTAssertEqual(e1011EdgeSeq.count, 1, "10-11 edge record")
    }
    
+   @MainActor
    func testMultiIslandMultiRegion() throws {
       let numItems = 400
       let numTags = 200
@@ -127,6 +130,7 @@ final class TagNetworkTests: XCTestCase {
       XCTAssertEqual(edge_1_10.n2Region, 6, "Node 6 region")
    }
    
+   @MainActor
    func testFactorCalculation() throws {
       let display1 = CGSize(width: 1000.5, height: 750.5)
       let f1 = calcFactor(gridWidth: 40, gridHeight: 30, displaySize: display1)
@@ -139,11 +143,12 @@ final class TagNetworkTests: XCTestCase {
       XCTAssertEqual(f3, 10.0, "Small display, min factor used")
    }
 
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
-        }
-    }
+   @MainActor
+   func testPerformanceExample() throws {
+      // This is an example of a performance test case.
+      self.measure {
+         // Put the code you want to measure the time of here.
+      }
+   }
 
 }

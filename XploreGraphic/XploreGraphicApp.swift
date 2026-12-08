@@ -7,15 +7,17 @@
 
 import SwiftUI
 
+
 @main
 struct XploreGraphicApp: App {
    @State private var genParms = DataParameters()
    @State private var menuBridge = MenuBridge()
+//   static let defaultMenuBridge = MenuBridge()
    
    var body: some Scene {
       WindowGroup()  { 
          ContentView(genParms: $genParms)
-            .environment(\.menuBridge, menuBridge)
+            .environment(menuBridge)
       }
       .commands {
          CommandMenu("Graph") {
@@ -78,6 +80,3 @@ class MenuBridge {
    }
 }
 
-extension EnvironmentValues {
-   @Entry var menuBridge: MenuBridge = MenuBridge()
-}

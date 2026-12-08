@@ -10,7 +10,7 @@ import XCTest
 @testable
 import XploreGraphic
 
-final class GeneratedDataTests: XCTestCase {
+final nonisolated class GeneratedDataTests: XCTestCase {
    let stdItemFreqs: [Float] = [0.0, 0.2, 0.4, 0.2, 0.1, 0.1]     // by cardinality of the assigned set of tags
    let stdAvgFreq: Float = 0.2
    let stdMaxFreq: Float = 0.3
@@ -31,6 +31,7 @@ final class GeneratedDataTests: XCTestCase {
         // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
     }
    
+   @MainActor
    func testCardinalityDistribution() throws {
       let numItems = 100
       let numTags = 50
@@ -42,6 +43,7 @@ final class GeneratedDataTests: XCTestCase {
       XCTAssertEqual(rqstCards, builtCards, "Requested versus Built items by cardinalty")
    }
    
+   @MainActor
    func testTagAssignment2Few() throws {
       let numItems = 200
       let numTags = 80     // will be bumped up to 100
@@ -57,6 +59,7 @@ final class GeneratedDataTests: XCTestCase {
       XCTAssertEqual(items[160].tagIdList, [61], "Tags assigned to 161")
    }
    
+   @MainActor
    func testTagAssignmentLowFreq() throws {
       let numItems = 1000
       let numTags = 200
@@ -74,13 +77,15 @@ final class GeneratedDataTests: XCTestCase {
       XCTAssertEqual(items[999].tagIdList, [], "No tags assigned to 1000")
    }
 
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
-        }
-    }
+   @MainActor
+   func testPerformanceExample() throws {
+      // This is an example of a performance test case.
+      self.measure {
+         // Put the code you want to measure the time of here.
+      }
+   }
    
+   @MainActor
    func testPerformance1000Items() throws {
       let numItems = 1000
       let numTags = 200       // will be bumped to 250

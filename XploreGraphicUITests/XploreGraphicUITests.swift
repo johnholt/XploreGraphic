@@ -13,15 +13,12 @@ import XploreGraphic
 
 let margin = 5 // tagnetworkDisplayMargin
 
-final class XploreGraphicUITests: XCTestCase {
-   let app = XCUIApplication()
-   let topLeftGridPoint = CGPoint(x: margin, y: margin)
+
+final nonisolated class XploreGraphicUITests: XCTestCase {
    
    override func setUpWithError() throws {
-      // Put setup code here. This method is called before the invocation of each test method in the class.
-#if os(iOS)
-      XCUIDevice.shared.orientation = UIDeviceOrientation.landscapeLeft
-#endif
+      // Put setup code here. This method is called before the invocation of each test method in the class
+      
       // In UI tests it is usually best to stop immediately when a failure occurs.
       continueAfterFailure = false
       
@@ -31,9 +28,12 @@ final class XploreGraphicUITests: XCTestCase {
    override func tearDownWithError() throws {
       // Put teardown code here. This method is called after the invocation of each test method in the class.
    }
+
    
    // Test the enabled/disabled state of variable state buttons and menu items
+   @MainActor
    func testDisabledState() throws {
+      let app = XCUIApplication()
       app.launch()
       // Try to bring up menu bar for iPad
 #if os(iOS)
@@ -50,6 +50,7 @@ final class XploreGraphicUITests: XCTestCase {
          XCTAssertFalse(app.menuItems["Reset"].isEnabled)
          // Navigate to graph view and check for being enabled
          app.buttons["GraphNetworkView"].firstMatch.click()
+         XCTAssert(app.buttons["GraphNetworkDetailView"].waitForExistence(timeout: 5))
          XCTAssertTrue(app.menuItems["Magnify"].isEnabled)
          XCTAssertTrue(app.menuItems["Reduce"].isEnabled)
          XCTAssertTrue(app.menuItems["Reset"].isEnabled)
@@ -69,7 +70,9 @@ final class XploreGraphicUITests: XCTestCase {
    }
    
    // Test production of 2nd level screens and the navigation back button
+   @MainActor
    func testNavigation() throws {
+      let app = XCUIApplication()
       app.launch()
       app.buttons["TagList"].firstMatch.click()
       XCTAssertTrue(app.scrollViews["TagListScroll"].exists)
@@ -86,31 +89,33 @@ final class XploreGraphicUITests: XCTestCase {
    }
    
    // Test histogram features in Graph Data view
+   @MainActor
    func testHistogramFeatures() throws {
+      let app = XCUIApplication()
       app.launch()
       app.buttons["GraphDataView"].firstMatch.click()
       XCTAssert(app.steppers["GraphDataViewNumBinsStepper"].exists)
       XCTAssert(app.staticTexts["GraphDataViewNumBinsStepperText"].exists)
-      if let initialBucketsText = staticText("GraphDataViewNumBinsStepperText") {
+      if let initialBucketsText = staticText("GraphDataViewNumBinsStepperText", app: app) {
          XCTAssertEqual(initialBucketsText, "Number of bins: 4", "Wrong initial value for number of buckets")
       } else {
          XCTFail("Number of bins message not a string")
       }
       // initial state of stepper confirmed, now modify
       //app.steppers["GraphDataViewNumBinsStepper"].incrementArrows.firstMatch.click()
-      stepperAction(name: "GraphDataViewNumBinsStepper", action: StepperAction.incr)
+      stepperAction(name: "GraphDataViewNumBinsStepper", action: StepperAction.incr, app: app)
       //app.steppers["GraphDataViewNumBinsStepper"].incrementArrows.firstMatch.click()
-      stepperAction(name: "GraphDataViewNumBinsStepper", action: StepperAction.incr)
+      stepperAction(name: "GraphDataViewNumBinsStepper", action: StepperAction.incr, app: app)
       // Now check state of the picker.  Approach varies by platform
 #if os(macOS)
-      XCTAssertTrue(app.popUpButtons["GraphDataViewDistPickPathLength"].exists)
+      XCTAssertTrue(app.popUpButtons["GraphDataViewDistancePicker"].exists)
 #else
       XCTAssertTrue(app.buttons["GraphDataViewDistancePicker"].exists)
       XCTAssertTrue(app.staticTexts["Path Length"].exists)     // accessibilityIdentifier is not in the objects
 #endif
       // Pick Jaccard distance of the TagSet.  Varies by platform
 #if os(macOS)
-      app.popUpButtons["GraphDataViewDistPickPathLength"].firstMatch.click()
+      app.popUpButtons["GraphDataViewDistancePicker"].firstMatch.click()
       app.menuItems["GraphDataViewDistPickTagsetJaccard"].firstMatch.click()
 #else
       app.buttons["GraphDataViewDistancePicker"].firstMatch.click()
@@ -120,7 +125,7 @@ final class XploreGraphicUITests: XCTestCase {
       app.buttons["GraphDataViewRefreshButton"].firstMatch.click()
       // Now we check the results by looking at the High Bound value
       XCTAssertTrue(app.staticTexts["GraphDataViewHighBound"].exists)
-      if let resultHighBound = Double(staticText("GraphDataViewHighBound") ?? "") {
+      if let resultHighBound = Double(staticText("GraphDataViewHighBound", app: app) ?? "") {
          XCTAssertEqual(resultHighBound, 1.144, accuracy: 0.05, "HighBound for the distance incorrect")
       } else {
          XCTFail("No HighBound found")
@@ -129,7 +134,7 @@ final class XploreGraphicUITests: XCTestCase {
       app.buttons["Back"].firstMatch.click()
       app.buttons["GraphDataView"].firstMatch.click()
       // first check the bins
-      if let reEntryBucketsText = staticText("GraphDataViewNumBinsStepperText") {
+      if let reEntryBucketsText = staticText("GraphDataViewNumBinsStepperText", app: app) {
          XCTAssertEqual(reEntryBucketsText, "Number of bins: 10", "Wrong re-entry value for number of buckets")
       } else {
          XCTFail("Number of bins message not a string")
@@ -150,11 +155,14 @@ final class XploreGraphicUITests: XCTestCase {
    }
    
    // Test tap of upper left object for correct tag information
+   @MainActor
    func testSimpleShowInfo() throws {
+      let app = XCUIApplication()
+      let topLeftGridPoint = CGPoint(x: margin, y: margin)
       app.launch()
       app.buttons["GraphNetworkView"].firstMatch.click()
       // pickup grid size from info box elements at top of screen
-      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth")
+      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth", app: app)
       print("The grid height and width is \(gridSize.height)x\(gridSize.width) ")
       // now extract the drawing canvas element information
       let canvasElement = app.otherElements.matching(identifier: "GraphNetworkViewCanvas").firstMatch
@@ -174,25 +182,25 @@ final class XploreGraphicUITests: XCTestCase {
       let screenshot = canvasElement.screenshot()
       let attachment = XCTAttachment(screenshot: screenshot)
       add(attachment)
-      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo") {
+      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo", app: app) {
          print("Tap Info \(tapInfo)")
       }
-      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo") {
+      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo", app: app) {
          print("Adjustment info \(adjustInfo)")
       }
-      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs") {
+      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs", app: app) {
          print("Search arguments: \(searchArg)")
       }
-      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult") {
+      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult", app: app) {
          print("Factor and results: \(searchRslt)")
       }
-     if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos") {
+     if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos", app: app) {
          XCTAssertEqual(xpos, "5", "Upper left x pos")
       } else {
          XCTFail("Tag Info xpos value not a String")
       }
-      XCTAssert(app.staticTexts["GraphNetworkViewPopupTagInfoYpos"].exists)
-      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos") {
+      XCTAssertTrue (app.staticTexts["GraphNetworkViewPopupTagInfoYpos"].exists)
+      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos", app: app) {
          XCTAssertEqual(ypos, "5", "Upper left y pos")
       } else {
          XCTFail("Tag Info ypos value not a String")
@@ -201,11 +209,14 @@ final class XploreGraphicUITests: XCTestCase {
    
    // Test drag to right and down then tap of upper left object for correct tag info, followed by scale up and same tap.
    //Use menu on macOS and pinch gesture for iOS for scaling up.
+   @MainActor
    func testDragScale() throws {
+      let app = XCUIApplication()
+      let topLeftGridPoint = CGPoint(x: margin, y: margin)
       app.launch()
       app.buttons["GraphNetworkView"].firstMatch.click()
       // pickup grid size from info box elements at top of screen
-      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth")
+      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth", app: app)
       print("Gridsize is: (\(gridSize)) with width \(gridSize.width) and height \(gridSize.height)")
        // now extract the drawing canvas element information
       let canvasElement = app.otherElements.matching(identifier: "GraphNetworkViewCanvas").firstMatch
@@ -233,25 +244,25 @@ final class XploreGraphicUITests: XCTestCase {
       attachmentDrag.name = "GraphNetworkViewAfterDrag"
       attachmentDrag.lifetime = .deleteOnSuccess
       add(attachmentDrag)
-      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo") {
+      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo", app: app) {
          print("Tap Info \(tapInfo)")
       }
-      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo") {
+      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo", app: app) {
          print("Adjustment info \(adjustInfo)")
       }
-      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs") {
+      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs", app: app) {
          print("Search arguments: \(searchArg)")
       }
-      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult") {
+      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult", app: app) {
          print("Factor and results: \(searchRslt)")
       }
-      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos") {
+      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos", app: app) {
          XCTAssertEqual(xpos, "5", "Upper left x pos")
       } else {
          XCTFail("Tag Info xpos value not a String")
       }
       XCTAssert(app.staticTexts["GraphNetworkViewPopupTagInfoYpos"].exists)
-      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos") {
+      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos", app: app) {
          XCTAssertEqual(ypos, "5", "Upper left y pos")
       } else {
          XCTFail("Tag Info ypos value not a String")
@@ -286,25 +297,25 @@ final class XploreGraphicUITests: XCTestCase {
       attachmentScale.name = "GraphNetworkViewAfterScale"
       attachmentScale.lifetime = .deleteOnSuccess
       add(attachmentScale)
-      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo") {
+      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo", app: app) {
          print("Tap Info \(tapInfo)")
       }
-      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo") {
+      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo", app: app) {
          print("Adjustment info \(adjustInfo)")
       }
-      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs") {
+      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs", app: app) {
          print("Search arguments: \(searchArg)")
       }
-      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult") {
+      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult", app: app) {
          print("Factor and results: \(searchRslt)")
       }
-      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos") {
+      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos", app: app) {
          XCTAssertEqual(xpos, "5", "Upper left x pos")
       } else {
          XCTFail("Tag Info xpos value not a String")
       }
       XCTAssert(app.staticTexts["GraphNetworkViewPopupTagInfoYpos"].exists)
-      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos") {
+      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos", app: app) {
          XCTAssertEqual(ypos, "5", "Upper left y pos")
       } else {
          XCTFail("Tag Info ypos value not a String")
@@ -313,11 +324,14 @@ final class XploreGraphicUITests: XCTestCase {
    
    // Test scale followed by drag and then tap of upper left object for correct information
    //Use keyboard shortcuts to scale for both macOS and iOS
+   @MainActor
    func testScaleDrag() throws {
+      let app = XCUIApplication()
+      let topLeftGridPoint = CGPoint(x: margin, y: margin)
       app.launch()
       app.buttons["GraphNetworkView"].firstMatch.click()
       // pickup grid size from info box elements at top of screen
-      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth")
+      let gridSize = extractSize(nameHeight: "GraphNetworkViewGridHeight", nameWidth: "GraphNetworkViewGridWidth", app: app)
       print("Gridsize is: (\(gridSize)) with width \(gridSize.width) and height \(gridSize.height)")
       // now extract the drawing canvas element information
       let canvasElement = app.otherElements.matching(identifier: "GraphNetworkViewCanvas").firstMatch
@@ -347,31 +361,32 @@ final class XploreGraphicUITests: XCTestCase {
       attachmentDrag.name = "GraphNetworkViewAfterDrag"
       attachmentDrag.lifetime = .deleteOnSuccess
       add(attachmentDrag)
-      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo") {
+      if let tapInfo = staticText("GraphNetworkViewPopupTapInfo", app: app) {
          print("Tap Info \(tapInfo)")
       }
-      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo") {
+      if let adjustInfo = staticText("GraphNetworkViewPopupAdjustInfo", app: app) {
          print("Adjustment info \(adjustInfo)")
       }
-      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs") {
+      if let searchArg = staticText("GraphNetworkViewPopupSearchArgs", app: app) {
          print("Search arguments: \(searchArg)")
       }
-      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult") {
+      if let searchRslt = staticText("GraphNetworkViewPopupSearchResult", app: app) {
          print("Factor and results: \(searchRslt)")
       }
-      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos") {
+      if let xpos = staticText("GraphNetworkViewPopupTagInfoXpos", app: app) {
          XCTAssertEqual(xpos, "5", "Upper left x pos")
       } else {
          XCTFail("Tag Info xpos value not a String")
       }
       XCTAssert(app.staticTexts["GraphNetworkViewPopupTagInfoYpos"].exists)
-      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos") {
+      if let ypos = staticText("GraphNetworkViewPopupTagInfoYpos", app: app) {
          XCTAssertEqual(ypos, "5", "Upper left y pos")
       } else {
          XCTFail("Tag Info ypos value not a String")
       }
    }
    
+   @MainActor
    func testLaunchPerformance() throws {
       if #available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 7.0, *) {
          // This measures how long it takes to launch your application.
@@ -384,7 +399,8 @@ final class XploreGraphicUITests: XCTestCase {
    
    // Helper functions to account for differences in the XCUIAutomation objects between platforms
    
-   func staticText(_ name: String) -> String? {
+   @MainActor
+   func staticText(_ name: String, app: XCUIApplication) -> String? {
       var result: String?
 #if os(macOS)
       result = app.staticTexts[name].firstMatch.value as? String
@@ -401,7 +417,8 @@ final class XploreGraphicUITests: XCTestCase {
       case decr
    }
    
-   func stepperAction(name: String, action: StepperAction) {
+   @MainActor
+   func stepperAction(name: String, action: StepperAction, app: XCUIApplication) {
       switch action {
          case .incr:
             #if os(macOS)
@@ -422,16 +439,17 @@ final class XploreGraphicUITests: XCTestCase {
       }
    }
    
-   func extractSize(nameHeight: String, nameWidth: String) -> CGSize {
+   @MainActor
+   func extractSize(nameHeight: String, nameWidth: String, app: XCUIApplication) -> CGSize {
       let gridWidth : Int
-      if let width = Int(staticText(nameWidth) ?? "") {
+      if let width = Int(staticText(nameWidth, app: app) ?? "") {
          gridWidth = width
       } else {
          gridWidth = 0
          XCTFail("\(nameWidth) not numeric")
       }
       let gridHeight : Int
-      if let height = Int(staticText(nameHeight) ?? "") {
+      if let height = Int(staticText(nameHeight, app: app) ?? "") {
          gridHeight = height
       } else {
          gridHeight = 0

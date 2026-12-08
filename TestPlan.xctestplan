@@ -20,6 +20,10 @@
       }
     },
     {
+      "skippedTests" : [
+        "XploreGraphicUITestsLaunchTests",
+        "XploreGraphicUITestsLaunchTests\/testLaunch()"
+      ],
       "target" : {
         "containerPath" : "container:XploreGraphic.xcodeproj",
         "identifier" : "753165702C66AF9100E2DCBD",

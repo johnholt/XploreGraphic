@@ -10,7 +10,7 @@ import XCTest
 @testable
 import XploreGraphic
 
-final class UndirectedGraphTests: XCTestCase {
+final nonisolated class UndirectedGraphTests: XCTestCase {
    let test1Paths: Array<Set<Int>> = [[0,2], [0,1,3], [2,3],[3,4]]
    let test1aPaths: Array<Set<Int>> = [[1,3], [1,2,4], [3,4],[4,5]]
    let test1CnxnCount = [3,2,2,4,1]
@@ -26,73 +26,85 @@ final class UndirectedGraphTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
-    func testConnectionCounts() throws {
-       let testGraph = UndirectedGraph(nodes: 5, adjustment: 0)
-       for p in test1Paths {
-          testGraph.add(list: p)
-       }
-       XCTAssertEqual(testGraph.numListOccurrences, test1Paths.count, "Wrong number of connections")
-       for n in 0..<testGraph.nodes {
-          XCTAssertEqual(testGraph.getNumNodesCoinciding(node: n), test1CnxnCount[n], "Wrong connection count for node \(n)")
-          XCTAssertEqual(testGraph.getNumPath(node: n), test1PathCount[n], "Wrong path count for node \(n)")
+    func testConnectionCounts() async throws {
+       let testGraph = await UndirectedGraph(nodes: 5, adjustment: 0)
+       await testGraph.addBatch(lists: test1Paths)
+       async let occurrenceCount = testGraph.numListOccurrences
+       async let numNodes = testGraph.nodes
+       let ck = await (numNodes: numNodes, occurrenceCount: occurrenceCount) // gather from a MainActor object
+       XCTAssertEqual(ck.occurrenceCount, test1Paths.count, "Wrong number of connections")
+       for n in 0..<ck.numNodes {
+          async let numNodesCoinciding = testGraph.getNumNodesCoinciding(node: n)
+          async let numPath = testGraph.getNumPath(node: n)
+          let ck = await (numNodesCoinciding: numNodesCoinciding, numPath: numPath)
+          XCTAssertEqual(ck.numNodesCoinciding, test1CnxnCount[n], "Wrong connection count for node \(n)")
+          XCTAssertEqual(ck.numPath, test1PathCount[n], "Wrong path count for node \(n)")
        }
     }
    
-   func testSingleItemPaths() throws {
-      let testGraph = UndirectedGraph(nodes: 8, adjustment: 0)
-      for p in test1Paths {
-         testGraph.add(list: p)
-      }
-      for p in test2Paths {
-         testGraph.add(list: p)
-      }
-      let stats = testGraph.distanceStats(typ: .PathLength)
-      XCTAssertEqual(stats.count, 28, "Wrong item count")
-      XCTAssertEqual(testGraph.distance(typ: .PathLength, node1: 0, node2: 7), 5, "Wrong path length")
-      XCTAssertEqual(testGraph.distance(typ: .TagsetJaccard, node1: 0, node2: 4), 0.867, accuracy: 0.001, "Wrong Tagset Length for 0,4")
-      XCTAssertEqual(testGraph.distance(typ: .ItemsetJaccard, node1: 0, node2: 4), 1.5, accuracy: 0.01, "Wrong Itemset Length for 0,4")
-      XCTAssertEqual(testGraph.distance(typ: .TagsetJaccard, node1: 1, node2: 5), 2.07, accuracy: 0.01, "Wrong TagSet Length for 1,5")
+   func testSingleItemPaths() async throws {
+      let testGraph = await UndirectedGraph(nodes: 8, adjustment: 0)
+      await testGraph.addBatch(lists: test1Paths)
+      await testGraph.addBatch(lists: test2Paths)
+      // Gather values in parallel
+      async let count = testGraph.distanceStats(typ: .PathLength).count
+      async let pathLen_0_7 = testGraph.distance(typ: .PathLength, node1: 0, node2: 7)
+      async let tagLen_0_4 = testGraph.distance(typ: .TagsetJaccard, node1: 0, node2: 4)
+      async let itmLen_0_4 = testGraph.distance(typ: .ItemsetJaccard, node1: 0, node2: 4)
+      async let itmLen_1_5 = testGraph.distance(typ: .TagsetJaccard, node1: 1, node2: 5)
+      let ck = await (count: count, pathLen_0_7: pathLen_0_7,
+                      tagLen_0_4: tagLen_0_4, itmLen_0_4: itmLen_0_4,
+                      itmLen_1_5: itmLen_1_5)
+      // check results
+      XCTAssertEqual(ck.count, 28, "Wrong item count")
+      XCTAssertEqual(ck.pathLen_0_7, 5, "Wrong path length")
+      XCTAssertEqual(ck.tagLen_0_4, 0.867, accuracy: 0.001, "Wrong Tagset Length for 0,4")
+      XCTAssertEqual(ck.itmLen_0_4, 1.5, accuracy: 0.01, "Wrong Itemset Length for 0,4")
+      XCTAssertEqual(ck.itmLen_1_5, 2.07, accuracy: 0.01, "Wrong TagSet Length for 1,5")
    }
    
-   func testAdjustment() throws {
-      let t1 = UndirectedGraph(nodes: 5, adjustment: -1)
-      for p in test1aPaths {
-         t1.add(list: p)
-      }
-      XCTAssertEqual(t1.numListOccurrences, test1Paths.count, "Wrong number of connections")
-      for n in 1...t1.nodes {
-         XCTAssertEqual(t1.getNumNodesCoinciding(node: n), test1CnxnCount[n-1], "Wrong connection count for node \(n)")
-         XCTAssertEqual(t1.getNumPath(node: n), test1PathCount[n-1], "Wrong path count for node \(n)")
+   func testAdjustment() async throws {
+      let t1 = await UndirectedGraph(nodes: 5, adjustment: -1)
+      await t1.addBatch(lists: test1aPaths)
+      async let numListOccurrences = t1.numListOccurrences
+      async let numNodes = t1.nodes
+      let c1 = await (numListOccurrences: numListOccurrences, numNodes: numNodes)
+      XCTAssertEqual(c1.numListOccurrences, test1Paths.count, "Wrong number of connections")
+      for n in 1...c1.numNodes {
+         async let coinciding = t1.getNumNodesCoinciding(node: n)
+         async let numPaths = t1.getNumPath(node: n)
+         let d1 = await (coinciding: coinciding, numPaths: numPaths)
+         XCTAssertEqual(d1.coinciding, test1CnxnCount[n-1], "Wrong connection count for node \(n)")
+         XCTAssertEqual(d1.numPaths, test1PathCount[n-1], "Wrong path count for node \(n)")
       }
    }
    
-   func testZeroNodes() throws {
-      let t0 = UndirectedGraph(nodes: 0)
-      let s0Jaccard = t0.distanceStats(typ: .ItemsetJaccard)
-      let s0JaccardHist1 = t0.histogram(type: .ItemsetJaccard, bins: 1)
-      XCTAssertEqual(s0Jaccard.count, 0, "Wrong count")
-      XCTAssertEqual(s0JaccardHist1[0].count, 0, "Wrong count on histogram")
+   func testZeroNodes() async throws {
+      let t0 = await UndirectedGraph(nodes: 0)
+      async let s0Jaccard = t0.distanceStats(typ: .ItemsetJaccard).count
+      async let s0JaccardHist1 = t0.histogram(typ: .ItemsetJaccard, bins: 1)[0].count
+      let ck = await (s0Jaccard: s0Jaccard, s0JaccardHist1: s0JaccardHist1)
+      XCTAssertEqual(ck.s0Jaccard, 0, "Wrong count")
+      XCTAssertEqual(ck.s0JaccardHist1, 0, "Wrong count on histogram")
    }
    
-   func testGenDataDefault() throws {
+   func testGenDataDefault() async throws {
       let genParms = DataParameters()
-      let genCollection = GeneratedCollection(parameters: genParms)
-      let testUsedNodes = genCollection.numTags-genCollection.numUnusedTags
+      async let genCollection = GeneratedCollection(parameters: genParms)
+      let testUsedNodes = await genCollection.numTags-genCollection.numUnusedTags
       let testCount = (testUsedNodes*(testUsedNodes-1))/2
-      let testGraph = UndirectedGraph(nodes: genCollection.numTags, adjustment: -1)
-      for item in genCollection.items {
-         testGraph.add(list: item.tagIdList)
+      let testGraph = await UndirectedGraph(nodes: genCollection.numTags, adjustment: -1)
+      for item in await genCollection.items {
+         await testGraph.add(list: item.tagIdList)
       }
-      let stat = testGraph.distanceStats(typ: .PathLength)
-      XCTAssertEqual(stat.count, testCount, "Incorrect number of active nodes")
+      let statCount = await testGraph.distanceStats(typ: .PathLength).count
+      XCTAssertEqual(statCount, testCount, "Incorrect number of active nodes")
    }
    
-   func testIslands() throws {
-      let t3 = UndirectedGraph(nodes: 16, adjustment: 0 )
-      for path in test3Paths {
-         t3.add(list: path)
-      }
-      let islands = t3.islandStats()  //t3.islandsFromDistanceMatrix()
+   func testIslands() async throws {
+      let t3 = await UndirectedGraph(nodes: 16, adjustment: 0 )
+      await t3.addBatch(lists: test3Paths)
+      let islands = await t3.islandStats()
       let islandMembers: Array<Set<Int>> = [[0,1,2,3,4,5,6,7,8], [9,10,11], [12,13,14], [15]]
       XCTAssertEqual(islands.count, 4, "Wrong number of islands")
       XCTAssertEqual(islands[0].nodes.count, 9, "Wrong number of nodes for island 0")
@@ -113,21 +125,17 @@ final class UndirectedGraphTests: XCTestCase {
       XCTAssertEqual(islands[3].nodes, islandMembers[3], "Island 15 members wrong")
    }
    
-   func testDistanceCalc() throws {
-      let t3 = UndirectedGraph(nodes: 16, adjustment: 0 )
-      for path in test3Paths {
-         t3.add(list: path)
-      }
-      let pathErrors = t3.validateDistanceMatrix(typ: .PathLength)
+   func testDistanceCalc() async throws {
+      let t3 = await UndirectedGraph(nodes: 16, adjustment: 0 )
+      await t3.addBatch(lists: test3Paths)
+      let pathErrors = await t3.validateDistanceMatrix(typ: .PathLength)
       XCTAssertEqual(pathErrors.count, 0, "\(pathErrors.count) path length errors found")
    }
    
-   func testConnect() throws {
-      let t3 = UndirectedGraph(nodes: 16, adjustment: 0 )
-      for path in test3Paths {
-         t3.add(list: path)
-      }
-      let nodeStats = t3.nodeConnectStats()  //t3.connectStatsFromDistanceMatrix()
+   func testConnect() async throws {
+      let t3 = await UndirectedGraph(nodes: 16, adjustment: 0 )
+      await t3.addBatch(lists: test3Paths)
+      let nodeStats = await t3.nodeConnectStats()  //t3.connectStatsFromDistanceMatrix()
       XCTAssertEqual(nodeStats.count, 16, "Wrong number of connect stats.")
       XCTAssertEqual(nodeStats[0].id, 0, "Bad ID on first entry, expected 0")
       XCTAssertEqual(nodeStats[1].numNoConnect, 7, "Expected 7 nodes not connected")
@@ -162,24 +170,22 @@ final class UndirectedGraphTests: XCTestCase {
       XCTAssertEqual(nodeStats[5].adjTagsetDst[6]!, Float(0.20), accuracy: 0.01, "Wrong tagset distance between 5 and 6")
    }
 
-    func testPerformanceStats() throws {
-       let testGraph = UndirectedGraph(nodes: 7, adjustment: 0)
-       for p in test1Paths {
-          testGraph.add(list: p)
-       }
-        self.measure {
-           let stats = testGraph.distanceStats(typ: .PathLength, forceCalc: true)
-           XCTAssertEqual(stats.count, 10, "Wrong count returned")
-           XCTAssertEqual(stats.lowBound, 1.0, "Wrong lower bound returned")
-           XCTAssertEqual(stats.highBound, 2.0, "Wrong higher bound returned")
-        }
-    }
+   @MainActor
+   func testPerformanceStats() throws {
+      let testGraph = UndirectedGraph(nodes: 7, adjustment: 0)
+      testGraph.addBatch(lists: test1Paths)
+      self.measure {
+         let stats = testGraph.distanceStats(typ: .PathLength, forceCalc: true)
+         XCTAssertEqual(stats.count, 10, "Wrong count returned")
+         XCTAssertEqual(stats.lowBound, 1.0, "Wrong lower bound returned")
+         XCTAssertEqual(stats.highBound, 2.0, "Wrong higher bound returned")
+      }
+   }
    
+   @MainActor
    func testPerformanceExample() throws {
       let t3 = UndirectedGraph(nodes: 16, adjustment: 0 )
-      for path in test3Paths {
-         t3.add(list: path)
-      }
+      t3.addBatch(lists: test3Paths)
       self.measure {
          let islands = t3.islandStats()
          let connectionStats = t3.nodeConnectStats()
